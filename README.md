@@ -39,28 +39,6 @@ The application stores orders in memory and supports price-time priority matchin
     ├── MainWindow.h
     └── MainWindow.cpp
 ```
-
-### Core files
-
-| File | Purpose |
-| --- | --- |
-| `core/Orderbook.h`, `core/Orderbook.cpp` | Order-book API and matching implementation |
-| `core/Order.h` | Order details, fill state, and quantity tracking |
-| `core/OrderModify.h` | Request used to replace an existing order |
-| `core/OrderType.h` | Available order types |
-| `core/Side.h` | Buy and sell sides |
-| `core/Trade.h`, `core/TradeInfo.h` | Trade results |
-| `core/OrderbookLevelInfos.h`, `core/LevelInfo.h` | Aggregated visible bid and ask levels |
-| `core/Usings.h`, `core/Constants.h` | Shared aliases and constants |
-
-### GUI files
-
-| File | Purpose |
-| --- | --- |
-| `gui/main.cpp` | Qt application entry point |
-| `gui/MainWindow.h` | Main-window declarations |
-| `gui/MainWindow.cpp` | Order controls, tables, and Qt event handling |
-
 ## Core Types
 
 ```cpp
@@ -86,49 +64,6 @@ enum class OrderType {
 };
 ```
 
-## Core API
-
-```cpp
-Trades AddOrder(OrderPointer order);
-void CancelOrder(OrderId orderId);
-Trades ModifyOrder(OrderModify order);
-std::size_t Size() const;
-OrderbookLevelInfos GetOrderInfos() const;
-```
-
-An order is represented by a shared pointer:
-
-```cpp
-auto order = std::make_shared<Order>(
-    OrderType::GoodTillCanceled,
-    1,       // order ID
-    Side::Buy,
-    100,     // price
-    10       // quantity
-);
-
-Trades trades = orderbook.AddOrder(order);
-```
-
-Each `Trade` contains separate bid and ask trade information:
-
-```cpp
-struct TradeInfo {
-    OrderId orderId_;
-    Price price_;
-    Quantity quantity_;
-};
-```
-
-`GetOrderInfos()` returns `LevelInfo` entries for visible bids and asks:
-
-```cpp
-struct LevelInfo {
-    Price price_;
-    Quantity quantity_;
-};
-```
-
 ## Matching Rules
 
 1. The highest bid is matched against the lowest ask.
@@ -147,33 +82,3 @@ The desktop interface provides:
 - Separate bid and ask tables
 - A trade-history table
 - Automatic order-book refresh after each action
-
-## Requirements
-
-- macOS
-- C++20-capable compiler
-- CMake 3.16 or newer
-- Qt 6 Widgets
-- Thread support
-
-## Build
-
-Install the dependencies:
-
-```sh
-brew install cmake qt
-```
-
-Configure and build:
-
-```sh
-cmake -S . -B build -DCMAKE_PREFIX_PATH="$(brew --prefix qt)"
-cmake --build build
-```
-
-Open the application:
-
-```sh
-open build/OrderbookGUI.app
-```
-
