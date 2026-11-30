@@ -2,7 +2,8 @@
 
 #include <list>
 #include <format>
-#include <OrderType.h>
+#include <stdexcept>
+#include "OrderType.h"
 #include "Side.h"
 #include "Usings.h"
 #include "Constants.h"
@@ -38,7 +39,7 @@ public:
             throw std::logic_error(std::format("Order ({}) cannot be filled for more than its remaining quantity", GetOrderId()));
         remainingQuantity_ -= quantity;      
      }
-    void ToGoodTillcancel(Price price)
+    void ToGoodTillCancel(Price price)
     {
       if (GetOrderType() != OrderType::Market)
          throw std::logic_error(std::format("Order ({}) cannot have its price adjusted  only market orders can.", GetOrderId()));

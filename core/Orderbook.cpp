@@ -4,6 +4,8 @@
 #include <numeric>
 #include <chrono>
 #include <ctime>
+#include <optional>
+#include <thread>
 
 //the actual functions 
 
@@ -18,10 +20,10 @@ void Orderbook:: PruneGoodForDayOrders()
         const auto now= system_clock::now();
         const auto now_c= system_clock::to_time_t(now);
         std::tm now_parts;
-        localtime_s(&now_parts, &now_c);
+        localtime_r(&now_c, &now_parts);
 
         if (now_parts.tm_hour >= end.count())
-           now_parts.tm_nday += 1;
+           now_parts.tm_mday += 1;
 
         now_parts.tm_hour= end.count();
         now_parts.tm_min = 0;
@@ -30,7 +32,7 @@ void Orderbook:: PruneGoodForDayOrders()
         auto next= system_clock:: from_time_t(mktime(&now_parts));
         auto till= next - now+ milliseconds(100);
         {
-            std::unique_lock ordersLock{ ordersMutex_};
+            std::unique_lock ordersLock{ orderMutex_};
 
             if( shutdown_.load(std::memory_order_acquire ) ||
 				shutdownConditionVariable_.wait_for(ordersLock, till) == std::cv_status::no_timeout)
@@ -39,11 +41,11 @@ void Orderbook:: PruneGoodForDayOrders()
         OrderIds orderIds;
 
         {
-           std::scoped_lock ordersLock{ ordersMutex_ };
+           std::scoped_lock ordersLock{ orderMutex_ };
 
 			for (const auto& [_, entry] : orders_)
 			{
-				const auto& [order, _] = entry;
+				const auto& order = entry.order_;
 
 				if (order->GetOrderType() != OrderType::GoodForDay)
 					continue;
@@ -59,7 +61,7 @@ void Orderbook:: PruneGoodForDayOrders()
 
 void Orderbook::CancelOrders(OrderIds orderIds)
 {
-	std::scoped_lock ordersLock{ ordersMutex_ };
+	std::scoped_lock ordersLock{ orderMutex_ };
 
 	for (const auto& orderId : orderIds)
 		CancelOrderInternal(orderId);
@@ -106,7 +108,7 @@ void Orderbook::OnOrderAdded(OrderPointer order)
 
 void Orderbook::OnOrderMatched(Price price, Quantity quantity, bool isfullyfilled)
 {
-    UpdateLevelData(price, quantity, isFullyFilled ? LevelData::Action::Remove : LevelData::Action::Match);
+    UpdateLevelData(price, quantity, isfullyfilled ? LevelData::Action::Remove : LevelData::Action::Match);
 }
 
 void Orderbook::UpdateLevelData(Price price, Quantity quantity, LevelData::Action action)
@@ -144,9 +146,9 @@ bool Orderbook::CanFullyFill(Side side , Price price, Quantity quantity) const {
 
     for(const auto& [levelPrice,levelData] : data_)
     {
-        if(threshold.has-value()&&
-           (side == Side::Buy && threshold.value() > levelPrice)||
-           (side == Side::Sell && threshold.value()< levelPrice) 
+        if(threshold.has_value() &&
+           ((side == Side::Buy && threshold.value() > levelPrice) ||
+            (side == Side::Sell && threshold.value() < levelPrice))
         )
           continue;
         
@@ -193,7 +195,7 @@ Trades Orderbook::MatchOrders( )
                break;
 
 
-            while (bids.empty() && asks.empty()){
+            while (!bids.empty() && !asks.empty()){
                 auto& bid= bids.front();
                 auto& ask = asks.front();
 
@@ -202,12 +204,17 @@ Trades Orderbook::MatchOrders( )
                 bid->Fill(quantity);
                 ask->Fill(quantity);
 
-                if(bid->IsFilled())
+                const bool bidFilled = bid->IsFilled();
+                const bool askFilled = ask->IsFilled();
+                OnOrderMatched(bidPrice, quantity, bidFilled);
+                OnOrderMatched(askPrice, quantity, askFilled);
+
+                if(bidFilled)
                 {
                     bids.pop_front();
                     orders_.erase(bid->GetOrderId());
                 }
-                if( ask->IsFilled())
+                if(askFilled)
                 {
                     asks.pop_front();
                     orders_.erase(ask->GetOrderId());
@@ -243,24 +250,24 @@ Trades Orderbook::MatchOrders( )
 
 
 
-Orderbook::Orderbook() : ordersPrunethread_ {  [this] { PruneGoodForDayOrders(); }} { }
+Orderbook::Orderbook() : ordersPruneThread_{[this] { PruneGoodForDayOrders(); }} { }
 
 Orderbook::~Orderbook()
 {
   shutdown_.store(true, std::memory_order_release);
   shutdownConditionVariable_.notify_one();
-  ordersPruneThread_.join();
+  if (ordersPruneThread_.joinable())
+      ordersPruneThread_.join();
 }
 
 
 
 Trades Orderbook::AddOrder(OrderPointer order)
    {
-    
     if (orders_.contains(order->GetOrderId()))
         return { };
 
-    if (orders->GetOrderType() == OrderType::Market)
+    if (order->GetOrderType() == OrderType::Market)
     {
         if(order->GetSide()==Side::Buy && !asks_.empty())
         {
@@ -277,6 +284,9 @@ Trades Orderbook::AddOrder(OrderPointer order)
     }    
     if (order -> GetOrderType()== OrderType:: FillAndKill && !CanMatch(order->GetSide(), order->GetPrice()))
         return { };    
+    if (order->GetOrderType() == OrderType::FillOrKill &&
+        !CanFullyFill(order->GetSide(), order->GetPrice(), order->GetRemainingQuantity()))
+        return { };
 
    OrderPointers::iterator iterator;
 
@@ -295,6 +305,7 @@ Trades Orderbook::AddOrder(OrderPointer order)
    }     
 
    orders_.insert({ order->GetOrderId(), OrderEntry{order, iterator}});
+   OnOrderAdded(order);
    return MatchOrders();
 
    }
@@ -320,6 +331,7 @@ void Orderbook::CancelOrder(OrderId orderId)
         orders.erase(iterator);
         if (orders.empty())
             bids_.erase(price);
+        OnOrderCancelled(order);
     }
     else
     {
@@ -331,6 +343,7 @@ void Orderbook::CancelOrder(OrderId orderId)
         orders.erase(iterator);
         if (orders.empty())
             asks_.erase(price);
+        OnOrderCancelled(order);
     }
    }
 

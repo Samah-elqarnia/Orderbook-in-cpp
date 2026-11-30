@@ -3,7 +3,9 @@
         {
             "name": "Mac",
             "includePath": [
-                "${workspaceFolder}/**"
+                "${workspaceFolder}/**",
+                "${workspaceFolder}/core",
+                "${workspaceFolder}/gui"
             ],
             "defines": [],
             "compilerPath": "/usr/bin/clang",
